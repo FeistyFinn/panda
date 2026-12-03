@@ -109,7 +109,8 @@ static void __attribute__ ((noinline)) enable_fpu(void) {
 }
 
 // go into SILENT when heartbeat isn't received for this amount of seconds.
-// Grace is longer when openpilot is engaged, full or MADS lateral-only (active torque commands at risk).
+// The long grace applies while started OR engaged (full or MADS lateral-only); the short one only when the
+// device is neither (see the tick handler).
 #define HEARTBEAT_ENGAGED_CNT 5U
 #define HEARTBEAT_NOT_ENGAGED_CNT 2U
 
@@ -199,9 +200,12 @@ static void tick_handler(void) {
       mpu_safety_close();
 
       if (!heartbeat_disabled) {
-        // if the heartbeat has been gone for a while, go to SILENT safety mode and enter power save
-        const bool hb_engaged = safety.heartbeat_engaged || safety.heartbeat_engaged_mads;
-        if (heartbeat_counter >= (hb_engaged ? HEARTBEAT_ENGAGED_CNT : HEARTBEAT_NOT_ENGAGED_CNT)) {
+        // if the heartbeat has been gone for a while, go to SILENT safety mode and enter power save.
+        // The long grace covers anything openpilot may be doing: engaged (full or MADS lateral, which also covers an
+        // engaged test rig with no ignition) OR started -- an unengaged drive keeps upstream's grace too, because a
+        // SILENT drop is sticky (pandad maps it to NO_OUTPUT and does not re-apply the car mode until offroad).
+        const bool long_grace = started || safety.heartbeat_engaged || safety.heartbeat_engaged_mads;
+        if (heartbeat_counter >= (long_grace ? HEARTBEAT_ENGAGED_CNT : HEARTBEAT_NOT_ENGAGED_CNT)) {
           print("device hasn't sent a heartbeat for 0x");
           puth(heartbeat_counter);
           print(" seconds. Safety is set to SILENT mode.\n");
